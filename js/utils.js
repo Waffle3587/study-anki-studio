@@ -92,6 +92,25 @@ export function driveViewUrl(fileId) {
   return `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view`;
 }
 
+export function drivePreviewUrl(fileId) {
+  return `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/preview`;
+}
+
+export function isLocalDocumentId(fileId) {
+  return String(fileId || "").startsWith("local_");
+}
+
+export function extractDriveFileId(input) {
+  const raw = String(input || "").trim();
+  if (!raw) return "";
+  const pathMatch = raw.match(/\/(?:file|document|presentation|spreadsheets)\/d\/([a-zA-Z0-9_-]{15,})/);
+  if (pathMatch) return pathMatch[1];
+  const queryMatch = raw.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+  if (queryMatch) return queryMatch[1];
+  if (/^[a-zA-Z0-9_-]{18,}$/.test(raw)) return raw;
+  return "";
+}
+
 export function showToast(message, type = "info") {
   const stack = document.getElementById("toast-stack");
   if (!stack) return;

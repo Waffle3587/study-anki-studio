@@ -1,4 +1,4 @@
-const CACHE_NAME = "studyanki-pwa-v3";
+const CACHE_NAME = "studyanki-pwa-v5";
 
 const PRECACHE_URLS = [
   "./",
@@ -28,6 +28,7 @@ const PRECACHE_URLS = [
   "./js/aiClient.js",
   "./js/ankiPreview.js",
   "./js/components/dashboard.js",
+  "./js/components/docUploadModal.js",
   "./js/components/studio.js",
   "./js/components/review.js",
   "./js/components/planner.js",
@@ -37,7 +38,10 @@ const PRECACHE_URLS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_URLS.map((u) => new Request(u, { cache: "no-cache" }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -78,7 +82,7 @@ self.addEventListener("fetch", (event) => {
 
   // App HTML/CSS/JS: network-first so updates apply immediately, with offline cache fallback
   event.respondWith(
-    fetch(req)
+    fetch(new Request(req, { cache: "no-cache" }))
       .then((res) => {
         if (res && res.status === 200) {
           const copy = res.clone();

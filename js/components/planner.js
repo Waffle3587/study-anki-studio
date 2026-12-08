@@ -195,7 +195,7 @@ export async function renderPlanner(root, ctx) {
       <section class="surface-panel" style="margin-top:24px;">
         <div class="section-head">
           <h2>Vorlesungs- und Dokumentmatrix</h2>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
             <select class="select input-compact" id="plan-doc-mod" style="width:170px;">
               <option value="">Alle Module</option>
               ${modules.map((m) => `<option value="${m.id}" ${String(m.id) === selectedDocModule ? "selected" : ""}>${escapeHtml(m.short_name)}</option>`).join("")}
@@ -206,6 +206,7 @@ export async function renderPlanner(root, ctx) {
                 .map(([k, v]) => `<option value="${k}" ${selectedDocStatus === k ? "selected" : ""}>${v}</option>`)
                 .join("")}
             </select>
+            <button type="button" class="btn btn-secondary btn-sm" id="plan-add-doc-btn">+ Dokument</button>
           </div>
         </div>
         <div class="table-wrap">
@@ -333,6 +334,14 @@ export async function renderPlanner(root, ctx) {
     root.querySelector("#plan-doc-status").addEventListener("change", (e) => {
       selectedDocStatus = e.target.value;
       render();
+    });
+    root.querySelector("#plan-add-doc-btn").addEventListener("click", () => {
+      ctx.openAddDocumentModal({
+        defaultModuleId: selectedDocModule ? Number(selectedDocModule) : modules[0]?.id,
+        onAdded() {
+          render();
+        },
+      });
     });
     root.querySelectorAll("[data-jump-studio-doc]").forEach((btn) => {
       btn.addEventListener("click", () => {

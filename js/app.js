@@ -2,6 +2,7 @@ import { scanAllDuplicates } from "./duplicateChecker.js";
 import { getAuthState, onAuthChange, signInWithGoogle, signOutGoogle } from "./googleAuth.js";
 import {
   fetchDrivePdfBlobCached,
+  getCachedPdfRecord,
   getLocalConfig,
   getState,
   hydrateFromDriveOnLogin,
@@ -9,8 +10,9 @@ import {
   pushStateToDriveNow,
   syncDriveFolderTree,
 } from "./storage.js";
-import { escapeHtml, showToast } from "./utils.js";
+import { drivePreviewUrl, driveViewUrl, escapeHtml, isLocalDocumentId, showToast } from "./utils.js";
 import { renderDashboard } from "./components/dashboard.js";
+import { openAddDocumentModal } from "./components/docUploadModal.js";
 import { renderStudio } from "./components/studio.js";
 import { renderReview } from "./components/review.js";
 import { renderPlanner } from "./components/planner.js";
@@ -53,7 +55,7 @@ function updateAuthUI(auth) {
     chip.hidden = false;
     nameEl.textContent = auth.user?.name || auth.user?.email || "Konto";
   } else {
-    btnSignIn.hidden = false;
+    btnSignIn.hidden = !Boolean(getLocalConfig().googleClientId);
     chip.hidden = true;
   }
 }
@@ -105,22 +107,54 @@ async function openDriveFileModal(title, driveFileId, page = 1) {
   const backdrop = document.getElementById("modal-backdrop");
   document.getElementById("modal-title").textContent = title || "Dokument";
   const body = document.getElementById("modal-body");
-  body.innerHTML = `<div class="loading-box">Lade Datei aus Google Drive…</div>`;
+  body.innerHTML = `<div class="loading-box">Lade Datei…</div>`;
   backdrop.hidden = false;
 
   if (modalBlobUrl) {
     URL.revokeObjectURL(modalBlobUrl);
     modalBlobUrl = null;
   }
+
   try {
-    const { blob } = await fetchDrivePdfBlobCached(driveFileId);
-    modalBlobUrl = URL.createObjectURL(blob);
-    const isImage = /\.(png|jpg|jpeg)$/i.test(title || "") || blob.type.startsWith("image/");
-    if (isImage) {
-      body.innerHTML = `<img src="${modalBlobUrl}" alt="${escapeHtml(title)}" style="max-width:100%;border-radius:8px;" />`;
-    } else {
-      body.innerHTML = `<iframe src="${modalBlobUrl}#page=${page}" style="width:100%;height:74vh;border:none;border-radius:8px;"></iframe>`;
+    const cached = await getCachedPdfRecord(driveFileId);
+    if (cached && cached.blob) {
+      modalBlobUrl = URL.createObjectURL(cached.blob);
+      const isImage = /\.(png|jpg|jpeg)$/i.test(title || "") || cached.blob.type.startsWith("image/");
+      if (isImage) {
+        body.innerHTML = `<img src="${modalBlobUrl}" alt="${escapeHtml(title)}" style="max-width:100%;border-radius:8px;" />`;
+      } else {
+        body.innerHTML = `<iframe src="${modalBlobUrl}#page=${page}" style="width:100%;height:74vh;border:none;border-radius:8px;"></iframe>`;
+      }
+      return;
     }
+
+    if (getAuthState().isSignedIn) {
+      try {
+        const { blob } = await fetchDrivePdfBlobCached(driveFileId);
+        modalBlobUrl = URL.createObjectURL(blob);
+        const isImage = /\.(png|jpg|jpeg)$/i.test(title || "") || blob.type.startsWith("image/");
+        if (isImage) {
+          body.innerHTML = `<img src="${modalBlobUrl}" alt="${escapeHtml(title)}" style="max-width:100%;border-radius:8px;" />`;
+        } else {
+          body.innerHTML = `<iframe src="${modalBlobUrl}#page=${page}" style="width:100%;height:74vh;border:none;border-radius:8px;"></iframe>`;
+        }
+        return;
+      } catch {
+        // Fallback to direct Drive /preview embed below
+      }
+    }
+
+    if (!isLocalDocumentId(driveFileId)) {
+      body.innerHTML = `
+        <iframe src="${drivePreviewUrl(driveFileId)}" style="width:100%;height:72vh;border:none;border-radius:8px;" allow="autoplay"></iframe>
+        <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+          <a class="btn-link" href="${driveViewUrl(driveFileId)}" target="_blank" rel="noopener noreferrer">In Google Drive öffnen</a>
+        </div>
+      `;
+      return;
+    }
+
+    body.innerHTML = `<p class="muted">Lokale Datei ist in diesem Browser nicht zwischengespeichert.</p>`;
   } catch (err) {
     body.innerHTML = `<p class="status-danger">${escapeHtml(err.message)}</p>`;
   }
@@ -139,7 +173,9 @@ function closeModal() {
 const ctx = {
   navigate,
   refreshShellBadges,
+  refreshAuthUI: () => updateAuthUI(getAuthState()),
   openDriveFileModal,
+  openAddDocumentModal: (opts) => openAddDocumentModal({ ...opts, onClose: closeModal }),
   triggerGoogleSignIn,
   triggerGoogleSignOut,
   triggerFullDriveSync,

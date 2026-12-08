@@ -37,19 +37,15 @@ export async function renderDashboard(root, ctx) {
     </div>
 
     ${
-      !auth.isSignedIn
+      !auth.isSignedIn && cfg.googleClientId
         ? `<div class="notice-strip notice-accent">
             <div class="prose-cap">
-              <strong>${cfg.googleClientId ? "Google Drive verbinden" : "Google Drive Sync einrichten"}</strong>
+              <strong>Google Drive verbinden</strong>
               <p class="text-sm muted" style="margin-top:2px;">
-                ${
-                  cfg.googleClientId
-                    ? "Melde dich mit deinem Google Konto an, um Vorlesungs PDFs direkt im Browser zu öffnen und deine Karten im versteckten App Ordner zu sichern."
-                    : "Hinterlege einmalig deine Google OAuth Client ID unter Einstellungen, um Drive PDFs direkt zu laden und deine Karten automatisch in Google Drive zu speichern."
-                }
+                Melde dich mit deinem Google Konto an, um dein Cloud Backup automatisch über Google Drive zu synchronisieren.
               </p>
             </div>
-            <button class="btn btn-secondary btn-sm" id="dash-oauth-btn">${cfg.googleClientId ? "Mit Google anmelden" : "Einrichtung öffnen"}</button>
+            <button class="btn btn-secondary btn-sm" id="dash-oauth-btn">Mit Google anmelden</button>
           </div>`
         : ""
     }
@@ -182,7 +178,7 @@ export async function renderDashboard(root, ctx) {
             <div class="line-row">
               <span class="text-sm" style="font-weight:500;">${escapeHtml(f.name)}</span>
               <div style="display:flex;gap:12px;align-items:center;">
-                ${auth.isSignedIn ? `<button class="btn-link" data-view-uni-id="${escapeHtml(f.drive_file_id)}" data-view-uni-name="${escapeHtml(f.name)}">Vorschau</button>` : ""}
+                <button type="button" class="btn-link" data-view-uni-id="${escapeHtml(f.drive_file_id)}" data-view-uni-name="${escapeHtml(f.name)}">Vorschau</button>
                 <a class="btn-link" href="${driveViewUrl(f.drive_file_id)}" target="_blank" rel="noopener noreferrer">In Drive öffnen</a>
               </div>
             </div>`

@@ -33,10 +33,13 @@ export async function renderSettings(root, ctx) {
     <div class="composer-stack">
       <div class="grid-2">
         <section class="surface-panel">
-          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px;">
-            <h2>Google OAuth &amp; Cloud Sync</h2>
-            <span class="text-sm ${auth.isSignedIn ? "status-approved" : "muted"}">${auth.isSignedIn ? "Verbunden" : "Nicht angemeldet"}</span>
+          <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;">
+            <h2>Optional: Google Cloud Sync</h2>
+            <span class="text-sm ${auth.isSignedIn ? "status-approved" : "muted"}">${auth.isSignedIn ? "Verbunden" : "Nicht nötig"}</span>
           </div>
+          <p class="text-sm muted" style="margin-bottom:14px;">
+            Google Drive Vorschauen und lokale PDF Uploads funktionieren auch direkt ohne Google Cloud Console. Optional ermöglicht eine eigene OAuth Client ID automatisches Cloud Sync zwischen Geräten.
+          </p>
 
           <div style="display:flex;flex-direction:column;gap:12px;">
             <div>
@@ -171,6 +174,7 @@ export async function renderSettings(root, ctx) {
   root.querySelector("#btn-save-oauth").addEventListener("click", () => {
     const cid = root.querySelector("#set-client-id").value.trim();
     saveLocalConfig({ googleClientId: cid });
+    ctx.refreshAuthUI?.();
     showToast(cid ? "OAuth Client ID gespeichert." : "Client ID geleert.", "success");
     renderSettings(root, ctx);
   });

@@ -7,7 +7,7 @@ import {
   saveStateToDrive,
   syncStudyFoldersFromDrive,
 } from "./driveApi.js";
-import { normalizeTags } from "./utils.js";
+import { classifyDocument, isLocalDocumentId, normalizeTags, suggestDocumentTag } from "./utils.js";
 
 const STATE_KEY = "study_anki_pwa_state_v1";
 const SETTINGS_KEY = "study_anki_pwa_local_settings_v1";
@@ -342,4 +342,71 @@ export async function fetchDrivePdfBlobCached(driveFileId, modifiedTime = "") {
   const blob = await downloadDriveFileBlob(token, driveFileId);
   await putCachedPdfRecord(driveFileId, modifiedTime, blob);
   return { blob, fromCache: false };
+}
+
+export async function deleteCachedPdfRecord(driveFileId) {
+  try {
+    const db = await openPdfDb();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(PDF_STORE, "readwrite");
+      tx.objectStore(PDF_STORE).delete(driveFileId);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore IDB failures
+  }
+}
+
+export function addManualDocument({
+  moduleId,
+  name,
+  driveFileId,
+  source = "local",
+  category = "auto",
+  klausurrelevant = false,
+  size = 0,
+  estimatedMinutes = 45,
+}) {
+  let createdDoc = null;
+  commitMutation((s) => {
+    const mod = s.modules.find((m) => m.id === Number(moduleId)) || s.modules[0];
+    const nextId = Math.max(0, ...s.documents.map((d) => Number(d.id) || 0)) + 1;
+    const cleanName = String(name || "Dokument.pdf").trim() || "Dokument.pdf";
+    const resolvedCategory = category && category !== "auto" ? category : classifyDocument(cleanName);
+    const suggestedTag = suggestDocumentTag(mod?.tag_prefix || "studium", cleanName);
+    createdDoc = {
+      id: nextId,
+      module_id: mod ? mod.id : Number(moduleId),
+      drive_file_id: driveFileId,
+      name: cleanName,
+      mime_type: "application/pdf",
+      size: Number(size) || 0,
+      modified_time: new Date().toISOString(),
+      subfolder: source === "local" ? "Lokal" : "Google Drive",
+      category: resolvedCategory,
+      suggested_tag: suggestedTag,
+      status: "offen",
+      klausurrelevant: Boolean(klausurrelevant),
+      estimated_minutes: Number(estimatedMinutes) || 45,
+      source,
+    };
+    s.documents.push(createdDoc);
+  });
+  return createdDoc;
+}
+
+export async function removeManualDocument(documentId) {
+  const doc = appState.documents.find((d) => d.id === Number(documentId));
+  if (!doc) return false;
+  commitMutation((s) => {
+    s.documents = s.documents.filter((d) => d.id !== doc.id);
+    s.cards.forEach((c) => {
+      if (c.document_id === doc.id) c.document_id = null;
+    });
+  });
+  if (isLocalDocumentId(doc.drive_file_id)) {
+    await deleteCachedPdfRecord(doc.drive_file_id);
+  }
+  return true;
 }

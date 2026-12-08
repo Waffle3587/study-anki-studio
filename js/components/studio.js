@@ -4,12 +4,22 @@ import { detectKlausurrelevant, extractSourcePage, parseAnkiText } from "../anki
 import { checkCandidate } from "../duplicateChecker.js";
 import { getAuthState } from "../googleAuth.js";
 import { lintCard } from "../qualityLinter.js";
-import { commitMutation, fetchDrivePdfBlobCached, getLocalConfig, getState } from "../storage.js";
+import {
+  commitMutation,
+  fetchDrivePdfBlobCached,
+  getCachedPdfRecord,
+  getLocalConfig,
+  getState,
+  putCachedPdfRecord,
+  removeManualDocument,
+} from "../storage.js";
 import {
   DOC_STATUS_LABELS,
+  drivePreviewUrl,
   driveViewUrl,
   escapeHtml,
   generateAnkiGuid,
+  isLocalDocumentId,
   normalizeTag,
   normalizeTags,
   showToast,
@@ -98,9 +108,12 @@ export async function renderStudio(root, ctx, params = {}) {
 
     <div class="studio-layout">
       <section class="surface-panel pdf-panel">
-        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;">
           <h2>Vorlesungsmaterial</h2>
-          <span class="text-sm muted" id="studio-doc-cat">Vorlesung</span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <span class="text-sm muted" id="studio-doc-cat">Vorlesung</span>
+            <button type="button" class="btn btn-secondary btn-sm" id="studio-add-doc-btn">+ Dokument</button>
+          </div>
         </div>
 
         <div class="grid-2">
@@ -144,6 +157,7 @@ export async function renderStudio(root, ctx, params = {}) {
         <div class="pdf-frame-wrap" id="studio-pdf-wrap">
           <div class="pdf-empty">Lade Dokumentansicht…</div>
         </div>
+        <div class="pdf-hint-bar text-sm muted" id="studio-pdf-hint"></div>
       </section>
 
       <section class="composer-stack">
@@ -286,6 +300,7 @@ export async function renderStudio(root, ctx, params = {}) {
   const elPdfPage = root.querySelector("#studio-pdf-page");
   const elDriveOpen = root.querySelector("#studio-drive-open");
   const elPdfWrap = root.querySelector("#studio-pdf-wrap");
+  const elPdfHint = root.querySelector("#studio-pdf-hint");
 
   const elDeck = root.querySelector("#card-deck");
   const elSlide = root.querySelector("#card-slide");
@@ -330,12 +345,46 @@ export async function renderStudio(root, ctx, params = {}) {
       elDocCat.textContent = doc.category;
       elDocStatus.value = doc.status || "offen";
       elDocKlausur.checked = Boolean(doc.klausurrelevant);
-      elDriveOpen.href = driveViewUrl(doc.drive_file_id);
+      const isLocal = isLocalDocumentId(doc.drive_file_id);
+      elDriveOpen.hidden = isLocal;
+      if (!isLocal) {
+        elDriveOpen.href = driveViewUrl(doc.drive_file_id);
+      }
       loadPdfViewer(state.pdfPage || 1);
     } else {
       elDocCat.textContent = "Keine Datei";
+      elDriveOpen.hidden = true;
+      elPdfHint.innerHTML = "";
       elPdfWrap.innerHTML = `<div class="pdf-empty">Keine Datei in diesem Modul gefunden.</div>`;
     }
+  }
+
+  function renderPdfHintBar(text, doc) {
+    if (!elPdfHint) return;
+    const canRemove = doc && (doc.source === "local" || doc.source === "manual_drive");
+    elPdfHint.innerHTML = `
+      <span>${escapeHtml(text)}</span>
+      ${canRemove ? `<button type="button" class="btn-link" id="studio-remove-doc">Dokument entfernen</button>` : ""}
+    `;
+    if (canRemove) {
+      elPdfHint.querySelector("#studio-remove-doc")?.addEventListener("click", async () => {
+        await removeManualDocument(doc.id);
+        state.documentId = null;
+        showToast(`"${doc.name}" entfernt.`, "info");
+        syncDefaultsFromSelection();
+        populateDocSelect();
+        syncInputsFromState();
+        triggerChecks();
+      });
+    }
+  }
+
+  function renderDrivePreviewEmbed(doc) {
+    elPdfWrap.innerHTML = `<iframe class="pdf-iframe" title="${escapeHtml(doc.name)}" src="${drivePreviewUrl(doc.drive_file_id)}" allow="autoplay"></iframe>`;
+    renderPdfHintBar(
+      "Direkte Google Drive Vorschau über deine Browser Anmeldung. Falls blockiert: Drive öffnen oder per + Dokument lokal laden.",
+      doc
+    );
   }
 
   async function loadPdfViewer(page = 1) {
@@ -348,6 +397,38 @@ export async function renderStudio(root, ctx, params = {}) {
       state.activeBlobUrl = null;
     }
 
+    const cached = await getCachedPdfRecord(doc.drive_file_id);
+    if (cached && cached.blob) {
+      state.activeBlobUrl = URL.createObjectURL(cached.blob);
+      elPdfWrap.innerHTML = `<iframe class="pdf-iframe" title="${escapeHtml(doc.name)}" src="${state.activeBlobUrl}#page=${page}"></iframe>`;
+      renderPdfHintBar("Lokal im Browser gespeichert (offline verfügbar, Seitensprung aktiv).", doc);
+      return;
+    }
+
+    if (isLocalDocumentId(doc.drive_file_id)) {
+      elPdfWrap.innerHTML = `
+        <div class="pdf-empty">
+          <div class="prose-cap">
+            <h3>Lokale PDF Datei verknüpfen</h3>
+            <p class="text-sm muted" style="margin-top:6px;">
+              Die Datei ${escapeHtml(doc.name)} ist auf diesem Gerät noch nicht im Browser Speicher. Wähle sie einmalig aus.
+            </p>
+          </div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
+            <label class="btn btn-primary btn-sm" style="cursor:pointer;">PDF Datei auswählen<input type="file" id="studio-reattach-pdf" accept="application/pdf,.pdf" hidden /></label>
+          </div>
+        </div>
+      `;
+      renderPdfHintBar("Lokales Dokument noch nicht auf diesem Browser hinterlegt.", doc);
+      elPdfWrap.querySelector("#studio-reattach-pdf")?.addEventListener("change", async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        await putCachedPdfRecord(doc.drive_file_id, doc.modified_time || new Date().toISOString(), f);
+        loadPdfViewer(state.pdfPage || 1);
+      });
+      return;
+    }
+
     const auth = getAuthState();
     if (auth.isSignedIn) {
       elPdfWrap.innerHTML = `<div class="pdf-empty">Lade PDF aus Google Drive…</div>`;
@@ -355,48 +436,14 @@ export async function renderStudio(root, ctx, params = {}) {
         const { blob } = await fetchDrivePdfBlobCached(doc.drive_file_id, doc.modified_time || "");
         state.activeBlobUrl = URL.createObjectURL(blob);
         elPdfWrap.innerHTML = `<iframe class="pdf-iframe" title="${escapeHtml(doc.name)}" src="${state.activeBlobUrl}#page=${page}"></iframe>`;
+        renderPdfHintBar("Aus Google Drive geladen und offline zwischengespeichert (Seitensprung aktiv).", doc);
         return;
-      } catch (err) {
-        elPdfWrap.innerHTML = `
-          <div class="pdf-empty">
-            <div>PDF konnte nicht direkt geladen werden: ${escapeHtml(err.message)}</div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-              <a class="btn btn-primary btn-sm" href="${driveViewUrl(doc.drive_file_id)}" target="_blank" rel="noopener noreferrer">In Google Drive öffnen</a>
-              <label class="btn btn-secondary btn-sm" style="cursor:pointer;">Lokale PDF laden<input type="file" id="studio-local-pdf" accept="application/pdf" hidden /></label>
-            </div>
-          </div>`;
-        bindLocalPdfPicker();
-        return;
+      } catch {
+        // Fallback to direct Drive /preview embed
       }
     }
 
-    elPdfWrap.innerHTML = `
-      <div class="pdf-empty">
-        <div class="prose-cap">
-          <h3>Direkte PDF Vorschau per Google Anmeldung</h3>
-          <p class="text-sm muted" style="margin-top:6px;">
-            Melde dich oben mit Google an, um ${escapeHtml(doc.name)} direkt hier zu lesen, oder öffne die Datei in Drive.
-          </p>
-        </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center;">
-          <button type="button" class="btn btn-primary btn-sm" id="studio-pdf-signin">Mit Google anmelden</button>
-          <a class="btn btn-secondary btn-sm" href="${driveViewUrl(doc.drive_file_id)}" target="_blank" rel="noopener noreferrer">In Drive öffnen</a>
-          <label class="btn btn-ghost btn-sm" style="cursor:pointer;">Lokale PDF wählen<input type="file" id="studio-local-pdf" accept="application/pdf" hidden /></label>
-        </div>
-      </div>
-    `;
-    elPdfWrap.querySelector("#studio-pdf-signin")?.addEventListener("click", () => ctx.triggerGoogleSignIn());
-    bindLocalPdfPicker();
-  }
-
-  function bindLocalPdfPicker() {
-    elPdfWrap.querySelector("#studio-local-pdf")?.addEventListener("change", (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      if (state.activeBlobUrl) URL.revokeObjectURL(state.activeBlobUrl);
-      state.activeBlobUrl = URL.createObjectURL(f);
-      elPdfWrap.innerHTML = `<iframe class="pdf-iframe" title="${escapeHtml(f.name)}" src="${state.activeBlobUrl}#page=${state.pdfPage}"></iframe>`;
-    });
+    renderDrivePreviewEmbed(doc);
   }
 
   function setNoteType(nt) {
@@ -640,11 +687,31 @@ export async function renderStudio(root, ctx, params = {}) {
     });
   });
 
+  root.querySelector("#studio-add-doc-btn").addEventListener("click", () => {
+    ctx.openAddDocumentModal({
+      defaultModuleId: state.moduleId,
+      onAdded(newDoc) {
+        state.moduleId = newDoc.module_id;
+        state.documentId = newDoc.id;
+        state.pdfPage = 1;
+        elPdfPage.value = 1;
+        elModSelect.value = String(state.moduleId);
+        state.editingCardId = null;
+        syncDefaultsFromSelection();
+        populateDocSelect();
+        syncInputsFromState();
+        triggerChecks();
+      },
+    });
+  });
+
   root.querySelector("#studio-pdf-jump").addEventListener("click", () => {
     const p = parseInt(elPdfPage.value || "1", 10) || 1;
     state.pdfPage = p;
     if (state.activeBlobUrl) {
       elPdfWrap.innerHTML = `<iframe class="pdf-iframe" src="${state.activeBlobUrl}#page=${p}"></iframe>`;
+    } else {
+      showToast("Seitensprung gilt für lokal geladene PDFs. In der Drive Vorschau direkt scrollen.", "info");
     }
   });
 
@@ -768,12 +835,17 @@ export async function renderStudio(root, ctx, params = {}) {
 
     try {
       let pdfBlob = null;
-      if (doc && getAuthState().isSignedIn) {
-        try {
-          const res = await fetchDrivePdfBlobCached(doc.drive_file_id, doc.modified_time || "");
-          pdfBlob = res.blob;
-        } catch {
-          // fallback
+      if (doc) {
+        const cached = await getCachedPdfRecord(doc.drive_file_id);
+        if (cached && cached.blob) {
+          pdfBlob = cached.blob;
+        } else if (getAuthState().isSignedIn) {
+          try {
+            const res = await fetchDrivePdfBlobCached(doc.drive_file_id, doc.modified_time || "");
+            pdfBlob = res.blob;
+          } catch {
+            // fallback
+          }
         }
       }
 

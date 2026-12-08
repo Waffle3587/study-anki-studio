@@ -23,6 +23,7 @@ import { checkCandidate, scanAllDuplicates } from "../js/duplicateChecker.js";
 import { generateStudyPlan } from "../js/planner.js";
 import { lintCard } from "../js/qualityLinter.js";
 import { SEED_DATA } from "../js/seedData.js";
+import { drivePreviewUrl, extractDriveFileId, isLocalDocumentId } from "../js/utils.js";
 
 configureApkgEngine({
   initSqlJsFn: initSqlJs,
@@ -126,3 +127,25 @@ const plan = generateStudyPlan(testState, new Date("2026-12-08T00:00:00"));
 assert.ok(plan.schedule_days.length >= 14);
 assert.ok(plan.schedule_days[0].tasks.length >= 1);
 console.log("✓ Study planner passed");
+
+// 8. Verify Drive preview URL, link extractor & local ID helpers
+assert.equal(
+  extractDriveFileId("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view?usp=sharing"),
+  "1AbCdEfGhIjKlMnOpQrStUvWx"
+);
+assert.equal(
+  extractDriveFileId("https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrStUvWx"),
+  "1AbCdEfGhIjKlMnOpQrStUvWx"
+);
+assert.equal(
+  extractDriveFileId("1AbCdEfGhIjKlMnOpQrStUvWx"),
+  "1AbCdEfGhIjKlMnOpQrStUvWx"
+);
+assert.equal(extractDriveFileId("https://example.com/no-drive-id"), "");
+assert.equal(
+  drivePreviewUrl("1AbCdEfGhIjKlMnOpQrStUvWx"),
+  "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/preview"
+);
+assert.equal(isLocalDocumentId("local_12345"), true);
+assert.equal(isLocalDocumentId("1AbCdEfGhIjKlMnOpQrStUvWx"), false);
+console.log("✓ Drive URL helpers & local document ID checks passed");
