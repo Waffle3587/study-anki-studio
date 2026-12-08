@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>StudyAnki Studio: Lernkarten &amp; Studienplaner</title>
+  <meta name="description" content="Installierbare PWA für Anki-Lernkarten, Google Drive PDFs, Live-Vorschau, Duplikat-Check, Tagging, Klausurplaner und direkten .apkg-Export." />
+  <meta name="theme-color" content="#1D4ED8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="StudyAnki" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./vendor/katex.min.css" />
+  <link rel="stylesheet" href="./css/styles.css" />
+  <script src="./config.js"></script>
+  <script defer src="./vendor/katex.min.js"></script>
+  <script defer src="./vendor/jszip.min.js"></script>
+  <script defer src="./vendor/sql-wasm.js"></script>
+</head>
+<body>
+  <header class="site-header" id="site-header">
+    <div class="header-inner">
+      <a href="#dashboard" class="brand-wordmark" id="brand-home">
+        <span class="brand-glyph" aria-hidden="true">A</span>
+        <span>StudyAnki</span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Hauptnavigation">
+        <button class="nav-link active" data-view="dashboard" id="nav-dashboard">Übersicht</button>
+        <button class="nav-link" data-view="studio" id="nav-studio">Karten-Studio</button>
+        <button class="nav-link" data-view="review" id="nav-review">Review <span class="nav-count" id="badge-review" hidden>0</span></button>
+        <button class="nav-link" data-view="planner" id="nav-planner">Lernplaner</button>
+        <button class="nav-link" data-view="importer" id="nav-importer">Import &amp; Export</button>
+        <button class="nav-link" data-view="settings" id="nav-settings">Einstellungen</button>
+      </nav>
+
+      <div class="header-utility">
+        <span class="sync-status-text" id="sync-status-pill">Lokal gespeichert</span>
+        <button class="btn btn-secondary btn-sm" id="btn-install-pwa" hidden>App installieren</button>
+        <button class="btn btn-primary btn-sm" id="btn-google-auth">Mit Google anmelden</button>
+        <div class="auth-controls" id="auth-user-chip" hidden>
+          <span id="auth-user-name" class="auth-user-name">Konto</span>
+          <button class="btn btn-secondary btn-sm" id="btn-sync-drive" title="Drive-Ordner und Cloud-Backup synchronisieren">Sync</button>
+          <button class="btn btn-ghost btn-sm" id="btn-google-logout">Abmelden</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="page-main" id="view-root">
+    <div class="loading-box">Lade StudyAnki Studio…</div>
+  </main>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h2 id="modal-title">Dokument</h2>
+        <button class="btn btn-ghost btn-sm" id="modal-close" aria-label="Schließen">Schließen</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
