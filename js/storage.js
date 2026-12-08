@@ -63,6 +63,7 @@ export function getLocalConfig() {
     ).trim(),
     geminiApiKey: (stored.geminiApiKey || "").trim(),
     geminiModel: (stored.geminiModel || "gemini-2.5-flash").trim(),
+    customSkillMarkdown: String(stored.customSkillMarkdown || ""),
   };
 }
 
@@ -75,6 +76,11 @@ export function saveLocalConfig(patch) {
     // ignore
   }
   return next;
+}
+
+export function getActiveSkillMarkdown() {
+  const custom = getLocalConfig().customSkillMarkdown.trim();
+  return custom || SEED_DATA.skillMarkdown;
 }
 
 export function createInitialState() {

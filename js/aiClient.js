@@ -4,37 +4,42 @@ import { normalizeTags } from "./utils.js";
 
 export function buildSkillPrompt({
   moduleName,
+  moduleShortName = "",
   documentName,
+  documentType = "",
   targetTag,
-  deckName,
+  deckName = "",
   extraInstructions = "",
   slideFocus = "",
+  skillMarkdown = "",
 }) {
+  const activeSkill = (skillMarkdown || SEED_DATA.skillMarkdown || "").trim();
   const focusLine = slideFocus.trim() ? `- Fokus-Seiten / Folien: ${slideFocus.trim()}\n` : "";
   const extraLine = extraInstructions.trim() ? `- Zusätzliche Hinweise: ${extraInstructions.trim()}\n` : "";
+  const deckLine = deckName.trim() ? `- DECK: ${deckName.trim()}\n` : "";
+  const docTypeLine = documentType.trim() ? `- DOKUMENTTYP: ${documentType.trim()}\n` : "";
+  const shortLine = moduleShortName.trim() ? `- KÜRZEL: ${moduleShortName.trim()}\n` : "";
 
   return (
     "Du erstellst hochwertige Anki-Lernkarten exakt nach dem folgenden Skill (`anki-flashcard-creator`):\n\n" +
     "=== SKILL-REGELN ===\n" +
-    `${SEED_DATA.skillMarkdown.trim()}\n` +
+    `${activeSkill}\n` +
     "=== ENDE SKILL-REGELN ===\n\n" +
     "KONTEXT FÜR DIESEN AUFTRAG:\n" +
     `- Modul: ${moduleName}\n` +
-    `- Dokument / Vorlesung: ${documentName}\n` +
-    `- Pflicht-Tag (muss auf jede Karte!): ${targetTag}\n` +
-    `- Ziel-Deck: ${deckName}\n` +
+    `- Quelle / Dokument: ${documentName}\n` +
+    `- TAG (Pflicht auf jeder Karte): ${targetTag}\n` +
+    deckLine +
+    docTypeLine +
+    shortLine +
+    "- EXAM_TAG: klausurrelevant\n" +
+    "- NOTETYPE_BASIC: Basic\n" +
+    "- NOTETYPE_CLOZE: Cloze\n" +
+    "- MAX_KARTEN: 30\n" +
     focusLine +
     extraLine +
-    "- Scanne jede Seite auf handschriftliche GoodNotes-Notizen, Unterstreichungen, 'Klausur', 'Klausurrelevant', 'Wichtig' oder '!'. " +
-    "Markiere solche Karten mit `[... - KLAUSURRELEVANT | Slide X Note]` im Prompt und füge den Tag `klausurrelevant` hinzu.\n" +
-    "- Gib ZUERST eine kurze 3-Satz-Zusammenfassung (Big Picture) und DANACH alle Karten in EINEM einzigen ```text Codeblock mit:\n" +
-    "  #separator:Semicolon\n" +
-    "  #html:true\n" +
-    "  #notetype column:1\n" +
-    `  #deck:${deckName}\n` +
-    "  #tags column:4\n" +
-    `  und pro Zeile: Notetype;Front_or_Text;Back_or_Extra;Tags (z. B. ${targetTag} oder ${targetTag} klausurrelevant).\n` +
-    "- Keine rohen Zeilenumbrüche innerhalb eines Feldes (nutze `<br>`). Semikolons im Text mit `\"...\"` quoten."
+    "- Kontext-Cue pro Karte: [KÜRZEL Kap./Thema | Ort] bzw. bei Klausurhinweisen [... | KLAUSURRELEVANT | <Ort> Note].\n" +
+    "- Gib alles in EINEM ```text-Codeblock aus (`#separator:Semicolon`, `#html:true`, `#notetype column:1`, `#tags column:4`, plus `#deck:` falls oben angegeben) mit genau 4 in doppelte Anführungszeichen gesetzten Spalten: \"Notetype\";\"Front/Text\";\"Back/Extra\";\"Tags\"."
   );
 }
 
@@ -79,28 +84,34 @@ export async function generateCardsWithGemini({
   apiKey,
   model = "gemini-2.5-flash",
   moduleName,
+  moduleShortName = "",
   documentName,
+  documentType = "",
   targetTag,
   deckName,
   pdfBlob = null,
   sourceNotes = "",
   extraInstructions = "",
   slideFocus = "",
+  skillMarkdown = "",
 }) {
   const key = String(apiKey || "").trim();
   if (!key) {
     throw new Error(
-      "Kein Gemini-API-Key eingetragen. Du kannst ihn optional unter „Einstellungen & Skill“ hinterlegen, oder den „Skill-Prompt kopieren“-Button nutzen."
+      "Kein Gemini-API-Key eingetragen. Du kannst ihn optional unter Einstellungen hinterlegen, oder den Skill-Prompt-Button nutzen."
     );
   }
 
   const promptText = buildSkillPrompt({
     moduleName,
+    moduleShortName,
     documentName,
+    documentType,
     targetTag,
     deckName,
     extraInstructions,
     slideFocus,
+    skillMarkdown,
   });
 
   const parts = [];

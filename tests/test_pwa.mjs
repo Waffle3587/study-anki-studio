@@ -12,6 +12,7 @@ const ROOT = path.resolve(__dirname, "..");
 const initSqlJs = require(path.join(ROOT, "vendor", "sql-wasm.js"));
 const JSZip = require(path.join(ROOT, "vendor", "jszip.min.js"));
 
+import { buildSkillPrompt } from "../js/aiClient.js";
 import { parseAnkiText, exportCardsToAnkiText } from "../js/ankiParser.js";
 import {
   configureApkgEngine,
@@ -149,3 +150,78 @@ assert.equal(
 assert.equal(isLocalDocumentId("local_12345"), true);
 assert.equal(isLocalDocumentId("1AbCdEfGhIjKlMnOpQrStUvWx"), false);
 console.log("✓ Drive URL helpers & local document ID checks passed");
+
+// 9. Verify revised SKILL.md seed update & 4-column quoted parser (with Big Picture prose + German Lückentext)
+assert.ok(SEED_DATA.skillMarkdown.includes("max. 4 Lücken pro Note"), "SEED_DATA should use revised SKILL.md");
+assert.ok(SEED_DATA.skillMarkdown.includes("#tags column:4"));
+
+const aiResponseWithProse = `Satz 1 Big Picture. Satz 2 Zusammenhang. Satz 3 Klausurfokus.
+
+\`\`\`text
+#separator:Semicolon
+#html:true
+#notetype column:1
+#deck:Master::01 TIM
+#tags column:4
+"Lückentext";"[TIM Kap.2 | KLAUSURRELEVANT | Folie 19 Note] Phasen: 1. {{c1::Idee}}, 2. {{c2::Prüfung}}.";"Handschriftlich markiert.";"tim::ch02 klausurrelevant"
+"Basic";"[TIM Kap.2 | S. 4] Was unterscheidet <b>Push</b> &amp; <b>Pull</b>?";"<b>Push:</b> Technologie.<br><b>Pull:</b> Bedarf.";"tim::ch02"
+\`\`\`
+
+Teil 1/2, sage 'weiter' für Teil 2`;
+
+const parsedRevised = parseAnkiText(aiResponseWithProse, [], "Master::Fallback");
+assert.equal(parsedRevised.cards.length, 2);
+assert.equal(parsedRevised.cards[0].note_type, "Cloze");
+assert.equal(parsedRevised.cards[0].source_page, 19);
+assert.equal(parsedRevised.cards[0].klausurrelevant, true);
+assert.equal(parsedRevised.cards[0].deck_name, "Master::01 TIM");
+assert.equal(parsedRevised.cards[1].note_type, "Basic");
+assert.ok(parsedRevised.cards[1].front.includes("&amp;"));
+console.log("✓ Revised 4-column quoted Skill parser & Lückentext support passed");
+
+// 10. Verify exportCardsToAnkiText quotes every field & omits <div class="extra">
+const skillTxtExport = exportCardsToAnkiText([
+  {
+    note_type: "Basic",
+    front: "[TIM Kap.1 | S. 4] Forschung &amp; Entwicklung?",
+    back: "Antwort",
+    extra: "Quelle: Muster (2024)",
+    tags: ["tim::ch01"],
+    deck_name: "Master::01 TIM",
+  },
+]);
+assert.ok(skillTxtExport.includes("#deck:Master::01 TIM"));
+assert.ok(skillTxtExport.includes("#tags column:4"));
+assert.ok(!skillTxtExport.includes('<div class="extra">'));
+assert.ok(skillTxtExport.includes('"Basic";"[TIM Kap.1 | S. 4] Forschung &amp; Entwicklung?";"Antwort<br><i>Quelle: Muster (2024)</i>";"tim::ch01"'));
+console.log("✓ Revised Anki text exporter passed");
+
+// 11. Verify new linter rules: too_many_clozes, disallowed_html, raw_newline_in_field, unescaped_ampersand
+const strictLint = lintCard({
+  note_type: "Cloze",
+  front: "1. {{c1::a}} 2. {{c2::b}} 3. {{c3::c}} 4. {{c4::d}} 5. {{c5::e}} & Mehr",
+  back: '<div class="bad">\nExtra</div>',
+  extra: "",
+  tags: ["tim::ch02"],
+});
+assert.ok(strictLint.issues.some((i) => i.code === "too_many_clozes"));
+assert.ok(strictLint.issues.some((i) => i.code === "disallowed_html"));
+assert.ok(strictLint.issues.some((i) => i.code === "raw_newline_in_field"));
+assert.ok(strictLint.issues.some((i) => i.code === "unescaped_ampersand"));
+console.log("✓ Revised Skill quality linter rules passed");
+
+// 12. Verify buildSkillPrompt includes new Skill parameters and custom skill override
+const builtPrompt = buildSkillPrompt({
+  moduleName: "01 TIM",
+  moduleShortName: "TIM",
+  documentName: "VL02.pdf",
+  documentType: "Folien",
+  targetTag: "tim::ch02",
+  deckName: "Master::01 TIM",
+  skillMarkdown: "CUSTOM_SKILL_TEXT",
+});
+assert.ok(builtPrompt.includes("CUSTOM_SKILL_TEXT"));
+assert.ok(builtPrompt.includes("DOKUMENTTYP: Folien"));
+assert.ok(builtPrompt.includes("KÜRZEL: TIM"));
+assert.ok(builtPrompt.includes("MAX_KARTEN: 30"));
+console.log("✓ Skill prompt builder & custom Skill override passed");

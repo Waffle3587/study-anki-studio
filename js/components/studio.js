@@ -7,6 +7,7 @@ import { lintCard } from "../qualityLinter.js";
 import {
   commitMutation,
   fetchDrivePdfBlobCached,
+  getActiveSkillMarkdown,
   getCachedPdfRecord,
   getLocalConfig,
   getState,
@@ -208,7 +209,7 @@ export async function renderStudio(root, ctx, params = {}) {
                 <button type="button" class="tool-chip" data-fmt="klausur">Klausur-Hinweis</button>
                 <button type="button" class="tool-chip" data-fmt="fixbr">Zeilen zu &lt;br&gt;</button>
               </div>
-              <textarea class="textarea" id="card-front" rows="4" placeholder="[TIM Ch.2] ..."></textarea>
+              <textarea class="textarea" id="card-front" rows="4" placeholder="[TIM Kap.2 | Folie 7] ..."></textarea>
             </div>
 
             <div style="margin-bottom:12px;">
@@ -237,7 +238,7 @@ export async function renderStudio(root, ctx, params = {}) {
 
           <div id="studio-tab-ai" hidden>
             <p class="text-sm muted prose-cap" style="margin-bottom:12px;">
-              Erstellt Kartensätze exakt nach deinem Skill inklusive Prüfung auf Handschrift-Notizen und Klausur-Marker. Bei Google-Anmeldung und hinterlegtem Gemini-Key wird die Drive-PDF direkt im Browser gelesen.
+              Erstellt Kartensätze exakt nach deinem Skill inklusive Prüfung auf Handschrift-Notizen und Klausur-Marker. Lokal hochgeladene PDFs (oder per Drive Sync geladene Folien) können mit einem optionalen Gemini-Key direkt im Browser analysiert werden.
             </p>
             <div class="grid-2" style="margin-bottom:10px;">
               <div>
@@ -263,7 +264,7 @@ export async function renderStudio(root, ctx, params = {}) {
             </div>
             <div style="border-top:1px solid var(--border);padding-top:12px;">
               <label class="field-label" for="ai-paste-output">Skill Ausgabe (Semicolon Block) direkt einlesen:</label>
-              <textarea class="textarea code-text" id="ai-paste-output" rows="4" placeholder="#separator:Semicolon&#10;Basic;Frage;Antwort" style="font-size:0.8125rem;"></textarea>
+              <textarea class="textarea code-text" id="ai-paste-output" rows="4" placeholder="#separator:Semicolon&#10;&quot;Basic&quot;;&quot;[TIM Kap.2 | S. 4] Frage&quot;;&quot;Antwort&quot;;&quot;tim::ch02&quot;" style="font-size:0.8125rem;"></textarea>
               <div style="display:flex;justify-content:flex-end;margin-top:8px;">
                 <button type="button" class="btn btn-secondary btn-sm" id="btn-ai-import-paste">Als Entwürfe speichern</button>
               </div>
@@ -777,12 +778,19 @@ export async function renderStudio(root, ctx, params = {}) {
       else if (fmt === "br") insert = "<br>";
       else if (fmt === "klausur") {
         const mod = currentModule();
-        const slideTxt = elSlide.value ? `Slide ${elSlide.value} Note` : "Slide X Note";
-        insert = `[${mod ? mod.short_name : "Modul"}: KLAUSURRELEVANT | ${slideTxt}] ${sel}`;
+        const doc = currentDocument();
+        const isSlides = !doc || doc.category === "Vorlesung";
+        const ortTxt = elSlide.value
+          ? `${isSlides ? "Folie" : "S."} ${elSlide.value} Note`
+          : `${isSlides ? "Folie" : "S."} X Note`;
+        insert = `[${mod ? mod.short_name : "Modul"} | KLAUSURRELEVANT | ${ortTxt}] ${sel}`;
         elKlausur.checked = true;
         addTag("klausurrelevant");
       } else if (fmt === "fixbr") {
-        elFront.value = elFront.value.replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
+        const normBr = (s) => String(s || "").replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
+        elFront.value = normBr(elFront.value);
+        elBack.value = normBr(elBack.value);
+        elExtra.value = normBr(elExtra.value);
         triggerChecks();
         return;
       }
@@ -808,16 +816,26 @@ export async function renderStudio(root, ctx, params = {}) {
   root.querySelector("#btn-save-draft").addEventListener("click", () => saveCard("draft"));
   root.querySelector("#btn-save-approved").addEventListener("click", () => saveCard("approved"));
 
+  function mapDocTypeForSkill(category) {
+    if (category === "Vorlesung") return "Folien";
+    if (category === "Literatur") return "Paper";
+    if (category === "Zusammenfassung") return "Mitschrift";
+    return "Skript";
+  }
+
   root.querySelector("#btn-copy-prompt").addEventListener("click", async () => {
     const mod = currentModule();
     const doc = currentDocument();
     const prompt = buildSkillPrompt({
       moduleName: mod?.name || "Master",
+      moduleShortName: mod?.short_name || "",
       documentName: doc?.name || "Vorlesung",
+      documentType: mapDocTypeForSkill(doc?.category),
       targetTag: state.tags[0] || doc?.suggested_tag || "studium::allgemein",
       deckName: elDeck.value.trim() || mod?.deck_name || "Master",
       slideFocus: root.querySelector("#ai-slide-focus").value,
       extraInstructions: root.querySelector("#ai-extra-inst").value,
+      skillMarkdown: getActiveSkillMarkdown(),
     });
     root.querySelector("#ai-prompt-box").hidden = false;
     root.querySelector("#ai-prompt-text").value = prompt;
@@ -853,13 +871,16 @@ export async function renderStudio(root, ctx, params = {}) {
         apiKey: cfg.geminiApiKey,
         model: cfg.geminiModel,
         moduleName: mod?.name || "Master",
+        moduleShortName: mod?.short_name || "",
         documentName: doc?.name || "Notizen",
+        documentType: mapDocTypeForSkill(doc?.category),
         targetTag: state.tags[0] || doc?.suggested_tag || "studium::allgemein",
         deckName: elDeck.value.trim() || mod?.deck_name || "Master",
         pdfBlob,
         sourceNotes: root.querySelector("#ai-source-notes").value,
         slideFocus: root.querySelector("#ai-slide-focus").value,
         extraInstructions: root.querySelector("#ai-extra-inst").value,
+        skillMarkdown: getActiveSkillMarkdown(),
       });
 
       const now = new Date().toISOString();

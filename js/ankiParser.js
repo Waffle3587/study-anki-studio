@@ -2,7 +2,7 @@ import { normalizeTags } from "./utils.js";
 
 const CLOZE_RE = /\{\{c\d+::/;
 const SLIDE_RE = /(?:Slide|Folie|S\.)\s*(\d+)/i;
-const KLAUSUR_RE = /\b(?:KLAUSURRELEVANT|HIGH\s+YIELD|Klausurrelevant|Klausur)\b/i;
+const KLAUSUR_RE = /\b(?:KLAUSURRELEVANT|HIGH\s+YIELD|Klausurrelevant|Klausur|Exam)\b/i;
 
 const SEP_MAP = {
   semicolon: ";",
@@ -17,11 +17,29 @@ const SEP_MAP = {
 
 export function stripMarkdownFences(text) {
   const s = String(text || "").trim();
-  if (s.startsWith("```")) {
-    const lines = s.split(/\r?\n/);
-    if (lines.length && lines[0].startsWith("```")) lines.shift();
-    if (lines.length && lines[lines.length - 1].trim() === "```") lines.pop();
-    return lines.join("\n").trim();
+  if (!s.includes("```")) return s;
+  const blocks = [];
+  let inBlock = false;
+  let current = [];
+  for (const line of s.split(/\r?\n/)) {
+    if (line.trim().startsWith("```")) {
+      if (inBlock) {
+        blocks.push(current.join("\n").trim());
+        current = [];
+        inBlock = false;
+      } else {
+        inBlock = true;
+      }
+      continue;
+    }
+    if (inBlock) current.push(line);
+  }
+  if (inBlock && current.length) {
+    blocks.push(current.join("\n").trim());
+  }
+  if (blocks.length) {
+    const ankiBlock = blocks.find((b) => b.includes("#separator:") || b.includes(";"));
+    return (ankiBlock || blocks[0]).trim();
   }
   return s;
 }
@@ -101,23 +119,23 @@ export function parseAnkiText(rawText, defaultTags = [], defaultDeck = "Master")
     if (inHeader && s.startsWith("#")) {
       const low = s.toLowerCase();
       if (low.startsWith("#separator:")) {
-        const val = s.split(":", 2)[1]?.trim().toLowerCase() || ";";
+        const val = s.slice(s.indexOf(":") + 1).trim().toLowerCase() || ";";
         separator = SEP_MAP[val] || ";";
       } else if (low.startsWith("#notetype column:")) {
-        const n = parseInt(s.split(":")[1], 10);
+        const n = parseInt(s.slice(s.indexOf(":") + 1), 10);
         if (!Number.isNaN(n)) notetypeCol = n - 1;
       } else if (low.startsWith("#notetype:")) {
-        globalNotetype = s.split(":", 2)[1]?.trim() || null;
+        globalNotetype = s.slice(s.indexOf(":") + 1).trim() || null;
       } else if (low.startsWith("#tags column:")) {
-        const n = parseInt(s.split(":")[1], 10);
+        const n = parseInt(s.slice(s.indexOf(":") + 1), 10);
         if (!Number.isNaN(n)) tagsCol = n - 1;
       } else if (low.startsWith("#tags:")) {
         globalTags = normalizeTags([...globalTags, ...normalizeTags(s.slice(6))]);
       } else if (low.startsWith("#deck column:")) {
-        const n = parseInt(s.split(":")[1], 10);
+        const n = parseInt(s.slice(s.indexOf(":") + 1), 10);
         if (!Number.isNaN(n)) deckCol = n - 1;
       } else if (low.startsWith("#deck:")) {
-        const val = s.split(":", 2)[1]?.trim();
+        const val = s.slice(s.indexOf(":") + 1).trim();
         if (val) globalDeck = val;
       }
       continue;
@@ -166,8 +184,9 @@ export function parseAnkiText(rawText, defaultTags = [], defaultDeck = "Master")
       return;
     }
 
+    const lowNt = rowNt ? rowNt.toLowerCase() : "";
     const noteType = rowNt
-      ? rowNt.toLowerCase().includes("cloze")
+      ? lowNt.includes("cloze") || lowNt.includes("lückentext") || lowNt.includes("lueckentext")
         ? "Cloze"
         : "Basic"
       : CLOZE_RE.test(front)
@@ -204,26 +223,28 @@ export function parseAnkiText(rawText, defaultTags = [], defaultDeck = "Master")
 
 export function exportCardsToAnkiText(cards, defaultDeck = "Master") {
   const formatHtml = (v) => String(v || "").replace(/\r\n/g, "\n").replace(/\n/g, "<br>");
-  const csvEsc = (v) => {
-    const s = formatHtml(v);
-    return s.includes(";") || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  const lines = [
-    "#separator:Semicolon",
-    "#html:true",
-    "#notetype column:1",
-    "#deck column:4",
-    "#tags column:5",
-  ];
+  const csvQuote = (v) => `"${formatHtml(v).replace(/"/g, '""')}"`;
+
+  const decks = new Set(cards.map((c) => String(c.deck_name || defaultDeck || "Master").trim()));
+  const singleDeck = decks.size === 1 ? Array.from(decks)[0] : null;
+
+  const lines = singleDeck
+    ? ["#separator:Semicolon", "#html:true", "#notetype column:1", `#deck:${singleDeck}`, "#tags column:4"]
+    : ["#separator:Semicolon", "#html:true", "#notetype column:1", "#deck column:4", "#tags column:5"];
+
   for (const c of cards) {
     const nt = String(c.note_type || "Basic").toLowerCase() === "cloze" ? "Cloze" : "Basic";
+    const extraTrim = (c.extra || "").trim();
     const backCombined =
-      nt === "Basic" && (c.extra || "").trim()
-        ? `${c.back}<br><div class="extra">${c.extra.trim()}</div>`
+      nt === "Basic" && extraTrim
+        ? `${c.back}<br>${/<i>/i.test(extraTrim) ? extraTrim : `<i>${extraTrim}</i>`}`
         : c.back;
     const deck = String(c.deck_name || defaultDeck || "Master").trim();
     const tags = normalizeTags(c.tags || []).join(" ");
-    lines.push([nt, csvEsc(c.front), csvEsc(backCombined), csvEsc(deck), csvEsc(tags)].join(";"));
+    const cols = singleDeck
+      ? [csvQuote(nt), csvQuote(c.front), csvQuote(backCombined), csvQuote(tags)]
+      : [csvQuote(nt), csvQuote(c.front), csvQuote(backCombined), csvQuote(deck), csvQuote(tags)];
+    lines.push(cols.join(";"));
   }
   return lines.join("\n") + "\n";
 }

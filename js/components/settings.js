@@ -4,6 +4,7 @@ import {
   clearPdfCache,
   commitMutation,
   createInitialState,
+  getActiveSkillMarkdown,
   getLocalConfig,
   getPdfCacheStats,
   getState,
@@ -20,6 +21,8 @@ export async function renderSettings(root, ctx) {
   const cacheStats = await getPdfCacheStats();
   const cacheMb = (cacheStats.totalBytes / (1024 * 1024)).toFixed(1);
   const currentOrigin = window.location.origin;
+  const activeSkill = getActiveSkillMarkdown();
+  const isCustomSkill = Boolean(cfg.customSkillMarkdown && cfg.customSkillMarkdown.trim());
 
   root.innerHTML = `
     <div class="view-head">
@@ -158,10 +161,21 @@ export async function renderSettings(root, ctx) {
         <div class="section-head">
           <div>
             <h2>Aktiver Anki Skill (anki-flashcard-creator)</h2>
-            <p class="text-sm muted">Qualitätsregeln, Header Vorgaben und Handschrift Prüfung.</p>
+            <p class="text-sm muted">Qualitätsregeln, Header Vorgaben und Handschrift Prüfung. Änderungen wirken direkt im KI Prompt.</p>
           </div>
+          <span class="text-sm ${isCustomSkill ? "status-approved" : "muted"}" id="set-skill-status">${isCustomSkill ? "Angepasster Skill aktiv" : "Überarbeiteter Standard-Skill aktiv"}</span>
         </div>
-        <pre class="code-text text-sm" style="background:var(--surface-subtle);border:1px solid var(--border);border-radius:8px;padding:14px;overflow:auto;max-height:420px;white-space:pre-wrap;">${escapeHtml(SEED_DATA.skillMarkdown)}</pre>
+        <textarea class="textarea code-text text-sm" id="set-skill-markdown" rows="16" style="line-height:1.5;">${escapeHtml(activeSkill)}</textarea>
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-top:12px;">
+          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer;">
+              Datei laden (.md / .skill)
+              <input type="file" id="input-load-skill-file" accept=".md,.txt,.skill,.zip" hidden />
+            </label>
+            <button type="button" class="btn-link" id="btn-reset-skill">Standard wiederherstellen</button>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-save-skill">Skill speichern</button>
+        </div>
       </section>
     </div>
   `;
@@ -214,6 +228,58 @@ export async function renderSettings(root, ctx) {
     ctx.refreshShellBadges();
     showToast("Lokaler Stand auf Standard zurückgesetzt.", "success");
     renderSettings(root, ctx);
+  });
+
+  root.querySelector("#btn-save-skill").addEventListener("click", () => {
+    const val = root.querySelector("#set-skill-markdown").value.trim();
+    if (!val) {
+      showToast("Skill Text darf nicht leer sein.", "error");
+      return;
+    }
+    const storeVal = val === SEED_DATA.skillMarkdown.trim() ? "" : val;
+    saveLocalConfig({ customSkillMarkdown: storeVal });
+    showToast(storeVal ? "Angepasster Skill gespeichert." : "Standard-Skill gespeichert.", "success");
+    renderSettings(root, ctx);
+  });
+
+  root.querySelector("#btn-reset-skill").addEventListener("click", () => {
+    saveLocalConfig({ customSkillMarkdown: "" });
+    showToast("Überarbeiteter Standard-Skill wiederhergestellt.", "success");
+    renderSettings(root, ctx);
+  });
+
+  root.querySelector("#input-load-skill-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      let loadedText = "";
+      if (/\.(skill|zip)$/i.test(file.name)) {
+        if (!window.JSZip) {
+          throw new Error("JSZip ist noch nicht geladen.");
+        }
+        const zip = await window.JSZip.loadAsync(file);
+        const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+        const target =
+          names.find((n) => n.endsWith("SKILL.md")) || names.find((n) => /\.md$/i.test(n));
+        if (!target) {
+          throw new Error("Keine SKILL.md im Archiv gefunden.");
+        }
+        loadedText = await zip.files[target].async("string");
+      } else {
+        loadedText = await file.text();
+      }
+      const trimmed = loadedText.trim();
+      if (!trimmed) {
+        throw new Error("Die geladene Datei ist leer.");
+      }
+      root.querySelector("#set-skill-markdown").value = trimmed;
+      const storeVal = trimmed === SEED_DATA.skillMarkdown.trim() ? "" : trimmed;
+      saveLocalConfig({ customSkillMarkdown: storeVal });
+      showToast(`Skill aus "${file.name}" geladen und gespeichert.`, "success");
+      renderSettings(root, ctx);
+    } catch (err) {
+      showToast(`Skill konnte nicht geladen werden: ${err.message}`, "error");
+    }
   });
 
   function patchMod(id, mutator) {
