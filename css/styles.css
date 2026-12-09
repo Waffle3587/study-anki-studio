@@ -648,7 +648,8 @@ textarea {
 .status-draft { color: var(--warning); }
 .status-approved { color: var(--success); }
 .status-exported { color: var(--ink-muted); }
-.status-danger { color: var(--danger); }
+.status-danger,
+.status-rejected { color: var(--danger); }
 
 .semantic-pill {
   display: inline-flex;
