@@ -1,4 +1,4 @@
-const CACHE_NAME = "studyanki-pwa-v7";
+const CACHE_NAME = "studyanki-pwa-v8";
 
 const PRECACHE_URLS = [
   "./",

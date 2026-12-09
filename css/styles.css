@@ -509,6 +509,7 @@ textarea {
 /* Connected Segmented Controls (non-button selection for modes/tabs) */
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   background-color: var(--surface-subtle);
   padding: 3px;
   border-radius: 8px;

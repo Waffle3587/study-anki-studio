@@ -31,24 +31,22 @@ export async function renderReview(root, ctx, params = {}) {
   const appState = getState();
   const modules = appState.modules.filter((m) => !m.archived);
 
-  function collectActiveTags() {
-    const counts = new Map();
-    for (const c of appState.cards) {
-      if (c.status === "rejected") continue;
-      for (const t of c.tags || []) counts.set(t, (counts.get(t) || 0) + 1);
-    }
-    return Array.from(counts.entries())
-      .map(([tag, count]) => ({ tag, count }))
-      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
-  }
-
   const initialTab =
-    params.tab === "duplicates" ? "duplicates" : params.tab === "trash" ? "trash" : "queue";
+    params.tab === "approved"
+      ? "approved"
+      : params.tab === "duplicates"
+        ? "duplicates"
+        : params.tab === "trash"
+          ? "trash"
+          : "queue";
+
+  const hasApprovedReady = appState.cards.some((c) => c.status === "approved");
+  const hasExportedOnly = !hasApprovedReady && appState.cards.some((c) => c.status === "exported");
 
   const state = {
     subTab: initialTab,
     moduleId: params.moduleId ? String(params.moduleId) : "",
-    status: appState.cards.some((c) => c.status === "draft") ? "draft" : "all",
+    approvedScope: hasExportedOnly ? "all_approved" : "approved",
     tag: "",
     search: "",
     klausurOnly: false,
@@ -73,22 +71,46 @@ export async function renderReview(root, ctx, params = {}) {
     }
   });
 
-  const allTags = collectActiveTags();
+  function isCardInCurrentBucket(c) {
+    if (state.subTab === "approved") {
+      if (state.approvedScope === "approved") return c.status === "approved";
+      if (state.approvedScope === "exported") return c.status === "exported";
+      return c.status === "approved" || c.status === "exported";
+    }
+    return c.status === "draft";
+  }
+
+  function collectBucketTags() {
+    const counts = new Map();
+    for (const c of appState.cards) {
+      if (!isCardInCurrentBucket(c)) continue;
+      for (const t of c.tags || []) counts.set(t, (counts.get(t) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+  }
 
   root.innerHTML = `
     <div class="view-head">
       <div>
-        <h1>Karten prüfen &amp; Duplikate klären</h1>
-        <p class="view-sub">Tastenkürzel im Review: Leertaste (Umdrehen), A (Freigeben), E (Bearbeiten), D (In Papierkorb), Pfeile (Navigation).</p>
+        <h1>Karten prüfen &amp; verwalten</h1>
+        <p class="view-sub" id="rev-shortcuts-sub">Tastenkürzel: Leertaste (Umdrehen), A (Freigeben), E (Bearbeiten), D (In Papierkorb), Pfeile (Navigation).</p>
       </div>
       <div class="segmented">
-        <button type="button" class="seg-item ${state.subTab === "queue" ? "active" : ""}" data-rev-tab="queue">Karten prüfen</button>
+        <button type="button" class="seg-item ${state.subTab === "queue" ? "active" : ""}" data-rev-tab="queue">Entwürfe <span id="rev-draft-pill" class="tabular">(0)</span></button>
+        <button type="button" class="seg-item ${state.subTab === "approved" ? "active" : ""}" data-rev-tab="approved">Freigegeben <span id="rev-approved-pill" class="tabular">(0)</span></button>
         <button type="button" class="seg-item ${state.subTab === "duplicates" ? "active" : ""}" data-rev-tab="duplicates">Duplikate <span id="rev-dup-pill" class="tabular">(0)</span></button>
         <button type="button" class="seg-item ${state.subTab === "trash" ? "active" : ""}" data-rev-tab="trash">Papierkorb <span id="rev-trash-pill" class="tabular">(0)</span></button>
       </div>
     </div>
 
     <div id="rev-pane-queue">
+      <div id="rev-approved-banner" class="notice-strip" hidden style="margin-bottom:14px;">
+        <div class="text-sm" id="rev-approved-banner-text"></div>
+        <button type="button" class="btn btn-primary btn-sm" id="rev-go-export">Als .apkg exportieren</button>
+      </div>
+
       <div class="surface-panel filter-bar" style="padding:12px 16px;">
         <select class="select input-compact" id="rev-filter-mod" style="width:190px;">
           <option value="">Alle Module</option>
@@ -99,17 +121,13 @@ export async function renderReview(root, ctx, params = {}) {
             )
             .join("")}
         </select>
-        <select class="select input-compact" id="rev-filter-status" style="width:160px;">
-          <option value="draft" ${state.status === "draft" ? "selected" : ""}>Entwürfe</option>
-          <option value="approved" ${state.status === "approved" ? "selected" : ""}>Freigegeben</option>
-          <option value="exported" ${state.status === "exported" ? "selected" : ""}>Exportiert</option>
-          <option value="all" ${state.status === "all" ? "selected" : ""}>Alle aktiven</option>
+        <select class="select input-compact" id="rev-filter-approved-scope" style="width:185px;" hidden>
+          <option value="approved" ${state.approvedScope === "approved" ? "selected" : ""}>Bereit für Export</option>
+          <option value="exported" ${state.approvedScope === "exported" ? "selected" : ""}>Bereits exportiert</option>
+          <option value="all_approved" ${state.approvedScope === "all_approved" ? "selected" : ""}>Alle freigegebenen</option>
         </select>
         <select class="select input-compact" id="rev-filter-tag" style="width:175px;">
           <option value="">Alle Tags</option>
-          ${allTags
-            .map((t) => `<option value="${escapeHtml(t.tag)}">${escapeHtml(t.tag)} (${t.count})</option>`)
-            .join("")}
         </select>
         <input class="input input-compact" id="rev-filter-search" placeholder="Suchen in Karten und Tags…" style="width:220px;" />
         <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;" class="text-sm">
@@ -126,12 +144,15 @@ export async function renderReview(root, ctx, params = {}) {
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
           <button type="button" class="btn btn-primary btn-sm" id="rev-batch-approve">Ausgewählte freigeben</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="rev-batch-unapprove" hidden>Zurück zu Entwürfe</button>
           <button type="button" class="btn btn-danger btn-sm" id="rev-batch-reject">In Papierkorb</button>
           <button type="button" class="btn-link" id="rev-batch-clear">Auswahl aufheben</button>
         </div>
       </div>
 
-      <div class="review-split">
+      <div id="rev-empty-bucket" hidden></div>
+
+      <div class="review-split" id="rev-main-split">
         <div class="surface-panel" style="padding:14px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
             <strong class="text-sm tabular" id="rev-list-count">0 Karten</strong>
@@ -164,10 +185,30 @@ export async function renderReview(root, ctx, params = {}) {
     };
   }
 
+  function refreshTabCounters() {
+    const draftCount = appState.cards.filter((c) => c.status === "draft").length;
+    const approvedReadyCount = appState.cards.filter((c) => c.status === "approved").length;
+    const exportedCount = appState.cards.filter((c) => c.status === "exported").length;
+    const approvedTabTotal = approvedReadyCount + exportedCount;
+
+    root.querySelector("#rev-draft-pill").textContent = `(${draftCount})`;
+    root.querySelector("#rev-approved-pill").textContent = `(${approvedTabTotal})`;
+
+    const banner = root.querySelector("#rev-approved-banner");
+    const bannerText = root.querySelector("#rev-approved-banner-text");
+    if (state.subTab === "approved" && approvedTabTotal > 0) {
+      banner.hidden = false;
+      const expNote = exportedCount > 0 ? ` · ${exportedCount} bereits exportiert` : "";
+      bannerText.innerHTML = `<strong class="tabular">${approvedReadyCount} ${approvedReadyCount === 1 ? "Karte" : "Karten"} bereit für den Anki Export</strong><span class="muted tabular">${expNote}</span>`;
+    } else {
+      banner.hidden = true;
+    }
+  }
+
   function refreshTagOptions() {
     const tagSel = root.querySelector("#rev-filter-tag");
     if (!tagSel) return;
-    const updatedTags = collectActiveTags();
+    const updatedTags = collectBucketTags();
     if (state.tag && !updatedTags.some((t) => t.tag.toLowerCase() === state.tag.toLowerCase())) {
       state.tag = "";
     }
@@ -184,9 +225,8 @@ export async function renderReview(root, ctx, params = {}) {
   function getFilteredCards() {
     return appState.cards
       .filter((c) => {
-        if (c.status === "rejected") return false;
+        if (!isCardInCurrentBucket(c)) return false;
         if (state.moduleId && String(c.module_id) !== state.moduleId) return false;
-        if (state.status !== "all" && c.status !== state.status) return false;
         if (state.klausurOnly && !c.klausurrelevant) return false;
         if (state.tag) {
           const tl = state.tag.toLowerCase();
@@ -201,7 +241,120 @@ export async function renderReview(root, ctx, params = {}) {
       .map(decorateCardMeta);
   }
 
+  function renderEmptyBucketState() {
+    const emptyBox = root.querySelector("#rev-empty-bucket");
+    const splitBox = root.querySelector("#rev-main-split");
+    const hasFilter = Boolean(state.moduleId || state.tag || state.search.trim() || state.klausurOnly);
+
+    if (state.cards.length > 0) {
+      emptyBox.hidden = true;
+      splitBox.hidden = false;
+      return false;
+    }
+
+    splitBox.hidden = true;
+    emptyBox.hidden = false;
+    previewCtrl = null;
+
+    const approvedReady = appState.cards.filter((c) => c.status === "approved").length;
+    const exportedTotal = appState.cards.filter((c) => c.status === "exported").length;
+    const approvedTotal = approvedReady + exportedTotal;
+    const trashTotal = appState.cards.filter((c) => c.status === "rejected").length;
+
+    if (hasFilter) {
+      emptyBox.innerHTML = `
+        <div class="surface-panel" style="text-align:center;padding:36px;">
+          <h2>Keine passenden Karten für diesen Filter</h2>
+          <p class="muted" style="margin-top:6px;">Setze die Filter zurück, um wieder alle Karten in diesem Bereich zu sehen.</p>
+          <div style="display:flex;justify-content:center;gap:10px;margin-top:14px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="rev-reset-filters">Filter zurücksetzen</button>
+          </div>
+        </div>
+      `;
+      emptyBox.querySelector("#rev-reset-filters")?.addEventListener("click", () => {
+        state.moduleId = "";
+        state.tag = "";
+        state.search = "";
+        state.klausurOnly = false;
+        root.querySelector("#rev-filter-mod").value = "";
+        root.querySelector("#rev-filter-search").value = "";
+        root.querySelector("#rev-filter-klausur").checked = false;
+        refreshTagOptions();
+        refreshQueue();
+      });
+      return true;
+    }
+
+    if (state.subTab === "queue") {
+      emptyBox.innerHTML = `
+        <div class="surface-panel" style="text-align:center;padding:36px;">
+          <h2>Alle Entwürfe geprüft</h2>
+          <p class="muted" style="margin-top:6px;">
+            ${
+              approvedTotal > 0
+                ? `${approvedReady} ${approvedReady === 1 ? "Karte ist" : "Karten sind"} freigegeben und bereit für den Anki Export${exportedTotal > 0 ? ` (${exportedTotal} bereits exportiert)` : ""}.`
+                : "Aktuell warten keine offenen Kartenentwürfe auf deine Prüfung."
+            }
+          </p>
+          <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:16px;">
+            ${
+              approvedReady > 0
+                ? `<button type="button" class="btn btn-primary btn-sm" id="rev-empty-export">Zum .apkg Export (${approvedReady})</button>`
+                : `<button type="button" class="btn btn-primary btn-sm" id="rev-empty-studio">Neue Karten im Studio erstellen</button>`
+            }
+            ${
+              approvedTotal > 0
+                ? `<button type="button" class="btn btn-secondary btn-sm" id="rev-empty-show-approved">Freigegebene ansehen (${approvedTotal})</button>`
+                : ""
+            }
+            ${
+              trashTotal > 0
+                ? `<button type="button" class="btn btn-ghost btn-sm" id="rev-empty-show-trash">Papierkorb (${trashTotal})</button>`
+                : ""
+            }
+          </div>
+        </div>
+      `;
+      emptyBox.querySelector("#rev-empty-export")?.addEventListener("click", () => ctx.navigate("importer"));
+      emptyBox.querySelector("#rev-empty-studio")?.addEventListener("click", () => ctx.navigate("studio"));
+      emptyBox.querySelector("#rev-empty-show-approved")?.addEventListener("click", () => switchSubTab("approved"));
+      emptyBox.querySelector("#rev-empty-show-trash")?.addEventListener("click", () => switchSubTab("trash"));
+      return true;
+    }
+
+    emptyBox.innerHTML = `
+      <div class="surface-panel" style="text-align:center;padding:36px;">
+        <h2>Noch keine freigegebenen Karten</h2>
+        <p class="muted" style="margin-top:6px;">
+          ${
+            state.approvedScope === "approved" && exportedTotal > 0
+              ? `Alle freigegebenen Karten wurden bereits exportiert (${exportedTotal}).`
+              : "Gib geprüfte Entwürfe mit Freigeben (A) frei, damit sie hier für den Anki Export gesammelt werden."
+          }
+        </p>
+        <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;margin-top:16px;">
+          ${
+            state.approvedScope === "approved" && exportedTotal > 0
+              ? `<button type="button" class="btn btn-secondary btn-sm" id="rev-show-exported">Exportierte Karten anzeigen (${exportedTotal})</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm" id="rev-back-to-drafts">Zu den Entwürfen wechseln</button>`
+          }
+        </div>
+      </div>
+    `;
+    emptyBox.querySelector("#rev-show-exported")?.addEventListener("click", () => {
+      state.approvedScope = "all_approved";
+      root.querySelector("#rev-filter-approved-scope").value = "all_approved";
+      refreshTagOptions();
+      refreshQueue();
+    });
+    emptyBox.querySelector("#rev-back-to-drafts")?.addEventListener("click", () => switchSubTab("queue"));
+    return true;
+  }
+
   function refreshQueue() {
+    refreshTabCounters();
+    if (state.subTab !== "queue" && state.subTab !== "approved") return;
+
     state.cards = getFilteredCards();
     const visibleIds = new Set(state.cards.map((c) => c.id));
     for (const id of Array.from(state.checkedIds)) {
@@ -211,34 +364,28 @@ export async function renderReview(root, ctx, params = {}) {
       state.selectedId = state.cards[0]?.id || null;
       state.editingInline = false;
     }
+
+    renderBatchBar();
+    if (renderEmptyBucketState()) return;
     renderQueueList();
     renderDetail();
-    renderBatchBar();
   }
 
   function renderBatchBar() {
     const bar = root.querySelector("#rev-batch-bar");
-    bar.hidden = state.checkedIds.size === 0;
+    const isApprovedTab = state.subTab === "approved";
+    bar.hidden = state.checkedIds.size === 0 || (state.subTab !== "queue" && state.subTab !== "approved");
     root.querySelector("#rev-batch-count").textContent = `${state.checkedIds.size} ausgewählt`;
+    root.querySelector("#rev-batch-approve").hidden = isApprovedTab;
+    root.querySelector("#rev-batch-unapprove").hidden = !isApprovedTab;
   }
 
   function renderQueueList() {
     const listEl = root.querySelector("#rev-queue-list");
     root.querySelector("#rev-list-count").textContent = `${state.cards.length} ${state.cards.length === 1 ? "Karte" : "Karten"}`;
-    if (!state.cards.length) {
-      const trashTotal = appState.cards.filter((c) => c.status === "rejected").length;
-      listEl.innerHTML = `
-        <div class="text-sm muted" style="padding:20px;text-align:center;">
-          <div>Keine aktiven Karten für diesen Filter gefunden.</div>
-          ${
-            trashTotal > 0
-              ? `<button type="button" class="btn-link" id="rev-empty-open-trash" style="margin-top:8px;">Papierkorb öffnen (${trashTotal})</button>`
-              : ""
-          }
-        </div>`;
-      listEl.querySelector("#rev-empty-open-trash")?.addEventListener("click", () => switchSubTab("trash"));
-      return;
-    }
+    root.querySelector("#rev-select-all").textContent =
+      state.cards.length > 0 && state.checkedIds.size === state.cards.length ? "Auswahl aufheben" : "Alle markieren";
+
     listEl.innerHTML = state.cards
       .map((c) => {
         const plain = cardPlainSnippet(c.front);
@@ -269,6 +416,8 @@ export async function renderReview(root, ctx, params = {}) {
         if (cb.checked) state.checkedIds.add(cid);
         else state.checkedIds.delete(cid);
         renderBatchBar();
+        root.querySelector("#rev-select-all").textContent =
+          state.cards.length > 0 && state.checkedIds.size === state.cards.length ? "Auswahl aufheben" : "Alle markieren";
       });
     });
 
@@ -290,10 +439,12 @@ export async function renderReview(root, ctx, params = {}) {
     const area = root.querySelector("#rev-detail-area");
     const card = currentCard();
     if (!card) {
-      area.innerHTML = `<div class="surface-panel"><p class="muted">Keine aktive Karte ausgewählt. Erstelle neue Karten im Karten-Studio oder wechsle den Filter.</p></div>`;
+      area.innerHTML = "";
       return;
     }
     const idx = state.cards.findIndex((c) => c.id === card.id);
+    const isApprovedTab = state.subTab === "approved";
+
     area.innerHTML = `
       <div class="surface-panel">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:14px;">
@@ -312,9 +463,13 @@ export async function renderReview(root, ctx, params = {}) {
 
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px;">
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary btn-sm" id="rev-approve">Freigeben (A)</button>
+            ${
+              isApprovedTab
+                ? `<button type="button" class="btn btn-secondary btn-sm" id="rev-unapprove">Zurück zu Entwürfe (U)</button>`
+                : `<button type="button" class="btn btn-primary btn-sm" id="rev-approve">Freigeben (A)</button>`
+            }
             <button type="button" class="btn btn-secondary btn-sm" id="rev-edit-toggle">${state.editingInline ? "Bearbeitung schließen" : "Bearbeiten (E)"}</button>
-            <button type="button" class="btn btn-danger btn-sm" id="rev-reject">Verwerfen (D)</button>
+            <button type="button" class="btn btn-danger btn-sm" id="rev-reject">${isApprovedTab ? "In Papierkorb (D)" : "Verwerfen (D)"}</button>
           </div>
           ${card.document_id ? `<button type="button" class="btn-link" id="rev-open-studio">Im Studio öffnen</button>` : ""}
         </div>
@@ -372,7 +527,8 @@ export async function renderReview(root, ctx, params = {}) {
 
     area.querySelector("#rev-prev").addEventListener("click", () => moveSelection(-1));
     area.querySelector("#rev-next").addEventListener("click", () => moveSelection(1));
-    area.querySelector("#rev-approve").addEventListener("click", () => setCardStatus(card.id, "approved", true));
+    area.querySelector("#rev-approve")?.addEventListener("click", () => setCardsStatus([card.id], "approved", true));
+    area.querySelector("#rev-unapprove")?.addEventListener("click", () => setCardsStatus([card.id], "draft", true));
     area.querySelector("#rev-reject").addEventListener("click", () => moveCardsToTrash([card.id], true));
     area.querySelector("#rev-edit-toggle").addEventListener("click", () => {
       state.editingInline = !state.editingInline;
@@ -410,10 +566,7 @@ export async function renderReview(root, ctx, params = {}) {
       });
       showToast("Karte gespeichert.", "success");
       state.editingInline = false;
-      refreshTagOptions();
-      refreshQueue();
-      refreshDuplicates();
-      ctx.refreshShellBadges();
+      syncAllViews();
     });
   }
 
@@ -436,6 +589,7 @@ export async function renderReview(root, ctx, params = {}) {
   }
 
   function syncAllViews() {
+    refreshTabCounters();
     refreshTagOptions();
     refreshQueue();
     refreshDuplicates();
@@ -443,27 +597,60 @@ export async function renderReview(root, ctx, params = {}) {
     ctx.refreshShellBadges();
   }
 
-  function setCardStatus(cardId, newStatus, advance = false) {
-    const target = appState.cards.find((c) => c.id === cardId);
-    if (!target) return;
-    if (newStatus === "approved" && !normalizeTags(target.tags).length) {
-      return showToast("Karte hat keinen Tag und kann nicht freigegeben werden.", "error");
+  function setCardsStatus(cardIds, newStatus, advanceSingle = false) {
+    const ids = new Set((cardIds || []).map(Number));
+    if (!ids.size) return;
+
+    if (newStatus === "approved") {
+      const missingTagCard = appState.cards.find((c) => ids.has(c.id) && !normalizeTags(c.tags).length);
+      if (missingTagCard && ids.size === 1) {
+        return showToast("Karte hat keinen Tag und kann nicht freigegeben werden.", "error");
+      }
     }
-    if (advance) {
-      const curIdx = state.cards.findIndex((c) => c.id === cardId);
-      const nextCard = state.cards[curIdx + 1] || state.cards[curIdx - 1] || null;
-      state.selectedId = nextCard ? nextCard.id : null;
+
+    if (advanceSingle && ids.size === 1) {
+      const onlyId = Array.from(ids)[0];
+      const curIdx = state.cards.findIndex((c) => c.id === onlyId);
+      if (curIdx >= 0) {
+        const nextCard = state.cards[curIdx + 1] || state.cards[curIdx - 1] || null;
+        state.selectedId = nextCard ? nextCard.id : null;
+      }
       state.editingInline = false;
     }
-    state.checkedIds.delete(cardId);
+
+    const now = new Date().toISOString();
+    let changedCount = 0;
     commitMutation((s) => {
-      const c = s.cards.find((x) => x.id === cardId);
-      if (c) {
-        c.status = newStatus;
-        c.updated_at = new Date().toISOString();
+      for (const c of s.cards) {
+        if (!ids.has(c.id)) continue;
+        if (newStatus === "approved" && !normalizeTags(c.tags).length) continue;
+        if (c.status !== newStatus) {
+          c.status = newStatus;
+          c.updated_at = now;
+          changedCount += 1;
+        }
       }
     });
-    showToast("Karte freigegeben.", "success");
+
+    ids.forEach((id) => state.checkedIds.delete(id));
+
+    if (changedCount > 0) {
+      if (newStatus === "approved") {
+        showToast(
+          changedCount === 1
+            ? "Karte freigegeben (unter Freigegeben gespeichert)."
+            : `${changedCount} Karten freigegeben.`,
+          "success"
+        );
+      } else if (newStatus === "draft") {
+        showToast(
+          changedCount === 1
+            ? "Karte zurück zu Entwürfe verschoben."
+            : `${changedCount} Karten zurück zu Entwürfe verschoben.`,
+          "info"
+        );
+      }
+    }
     syncAllViews();
   }
 
@@ -903,13 +1090,37 @@ export async function renderReview(root, ctx, params = {}) {
   }
 
   function switchSubTab(tab) {
-    state.subTab = tab === "duplicates" || tab === "trash" ? tab : "queue";
+    const validTabs = ["queue", "approved", "duplicates", "trash"];
+    state.subTab = validTabs.includes(tab) ? tab : "queue";
     state.confirmEmptyTrash = false;
+    state.checkedIds.clear();
+    state.selectedId = null;
+    state.editingInline = false;
+
     root.querySelectorAll("[data-rev-tab]").forEach((b) => b.classList.toggle("active", b.dataset.revTab === state.subTab));
-    root.querySelector("#rev-pane-queue").hidden = state.subTab !== "queue";
+
+    const isCardBucket = state.subTab === "queue" || state.subTab === "approved";
+    root.querySelector("#rev-pane-queue").hidden = !isCardBucket;
     root.querySelector("#rev-pane-duplicates").hidden = state.subTab !== "duplicates";
     root.querySelector("#rev-pane-trash").hidden = state.subTab !== "trash";
-    if (state.subTab === "trash") {
+    root.querySelector("#rev-filter-approved-scope").hidden = state.subTab !== "approved";
+
+    const subText = root.querySelector("#rev-shortcuts-sub");
+    if (state.subTab === "approved") {
+      subText.textContent =
+        "Tastenkürzel: Leertaste (Umdrehen), U (Zurück zu Entwürfe), E (Bearbeiten), D (In Papierkorb), Pfeile (Navigation).";
+    } else if (state.subTab === "trash") {
+      subText.textContent =
+        "Tastenkürzel im Papierkorb: Leertaste (Umdrehen), R (Wiederherstellen), Pfeile (Navigation).";
+    } else {
+      subText.textContent =
+        "Tastenkürzel: Leertaste (Umdrehen), A (Freigeben), E (Bearbeiten), D (In Papierkorb), Pfeile (Navigation).";
+    }
+
+    if (isCardBucket) {
+      refreshTagOptions();
+      refreshQueue();
+    } else if (state.subTab === "trash") {
       renderTrashPane();
     }
   }
@@ -917,12 +1128,17 @@ export async function renderReview(root, ctx, params = {}) {
   root.querySelectorAll("[data-rev-tab]").forEach((btn) => {
     btn.addEventListener("click", () => switchSubTab(btn.dataset.revTab));
   });
+  root.querySelector("#rev-go-export").addEventListener("click", () => {
+    ctx.navigate("importer", state.moduleId ? { moduleId: Number(state.moduleId) } : {});
+  });
   root.querySelector("#rev-filter-mod").addEventListener("change", (e) => {
     state.moduleId = e.target.value;
     refreshQueue();
   });
-  root.querySelector("#rev-filter-status").addEventListener("change", (e) => {
-    state.status = e.target.value;
+  root.querySelector("#rev-filter-approved-scope").addEventListener("change", (e) => {
+    state.approvedScope = e.target.value;
+    state.checkedIds.clear();
+    refreshTagOptions();
     refreshQueue();
   });
   root.querySelector("#rev-filter-tag").addEventListener("change", (e) => {
@@ -950,15 +1166,14 @@ export async function renderReview(root, ctx, params = {}) {
     renderBatchBar();
   });
   root.querySelector("#rev-batch-approve").addEventListener("click", () => {
-    const count = state.checkedIds.size;
-    commitMutation((s) => {
-      s.cards.forEach((c) => {
-        if (state.checkedIds.has(c.id) && normalizeTags(c.tags).length) c.status = "approved";
-      });
-    });
-    showToast(`${count} Karten freigegeben.`, "success");
+    const ids = Array.from(state.checkedIds);
     state.checkedIds.clear();
-    syncAllViews();
+    setCardsStatus(ids, "approved", false);
+  });
+  root.querySelector("#rev-batch-unapprove").addEventListener("click", () => {
+    const ids = Array.from(state.checkedIds);
+    state.checkedIds.clear();
+    setCardsStatus(ids, "draft", false);
   });
   root.querySelector("#rev-batch-reject").addEventListener("click", () => {
     const ids = Array.from(state.checkedIds);
@@ -983,15 +1198,18 @@ export async function renderReview(root, ctx, params = {}) {
     const tagName = (document.activeElement?.tagName || "").toUpperCase();
     if (["INPUT", "TEXTAREA", "SELECT"].includes(tagName)) return;
 
-    if (state.subTab === "queue") {
+    if (state.subTab === "queue" || state.subTab === "approved") {
       const card = currentCard();
       if (!card) return;
       if (e.code === "Space") {
         e.preventDefault();
         previewCtrl?.toggleReveal();
-      } else if (e.key === "a" || e.key === "A") {
+      } else if ((e.key === "a" || e.key === "A") && state.subTab === "queue") {
         e.preventDefault();
-        setCardStatus(card.id, "approved", true);
+        setCardsStatus([card.id], "approved", true);
+      } else if ((e.key === "u" || e.key === "U") && state.subTab === "approved") {
+        e.preventDefault();
+        setCardsStatus([card.id], "draft", true);
       } else if (e.key === "d" || e.key === "D") {
         e.preventDefault();
         moveCardsToTrash([card.id], true);
@@ -1030,7 +1248,6 @@ export async function renderReview(root, ctx, params = {}) {
   window.addEventListener("keydown", keyHandler);
 
   switchSubTab(state.subTab);
-  refreshQueue();
   refreshDuplicates();
   refreshTrash();
 }
